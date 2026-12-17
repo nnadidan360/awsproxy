@@ -5,7 +5,7 @@ services:
     env: docker
     region: oregon
     plan: free
-    dockerfilePath: ./Dockerfile
+    dockerfilePath: ./render-webapp/Dockerfile
     dockerContext: ./render-webapp
     envVars:
       - key: PYTHON_VERSION
@@ -32,7 +32,7 @@ services:
     env: docker
     region: oregon
     plan: free
-    dockerfilePath: ./Dockerfile
+    dockerfilePath: ./render-webapp/Dockerfile
     dockerContext: ./render-webapp
     dockerCommand: celery -A tasks worker --loglevel=info --concurrency=1
     envVars:
