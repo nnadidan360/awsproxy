@@ -1,0 +1,28 @@
+# Terraform files
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+terraform.tfvars
+*.backup
+
+# SSH Keys
+*.pem
+*.key
+output/
+
+# Connection info
+connection_info.txt
+
+# Environment variables
+.env
+
+# AWS credentials
+.aws/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db

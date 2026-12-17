@@ -1,0 +1,26 @@
+# AWS Configuration
+# Select one of the following regions:
+#   us-east-1 - N. Virginia (Covers NYC, Buffalo, Georgia/Atlanta) - East Coast
+#   us-west-1 - N. California (Covers Bay Area, Leandro, San Francisco) - West Coast  
+#   us-west-2 - Oregon (Alternative West Coast)
+aws_region = "us-east-1"
+
+# Project Configuration
+project_name = "socks-proxy"
+
+# Network Configuration
+vpc_cidr           = "10.0.0.0/16"
+public_subnet_cidr = "10.0.1.0/24"
+
+# Instance Configuration
+instance_type = "t3.micro"
+
+# SSH Configuration
+ssh_public_key    = "ssh-rsa AAAAB3NzaC1yc2E... your-public-key-here"
+allowed_ssh_cidr  = "0.0.0.0/0"  # Change to your IP for better security
+
+# SOCKS5 Configuration
+socks_username      = "proxyuser"
+socks_password      = "your-secure-password-here"
+socks_port          = 1080
+allowed_socks_cidr  = "0.0.0.0/0"  # Change to your IP for better security
