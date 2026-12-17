@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <!-- Deployment Form -->
+    <div class="col-lg-6 mb-4">
+        <div class="card shadow">
+            <div class="card-header bg-primary text-white">
+                <h5 class="mb-0"><i class="bi bi-rocket-takeoff"></i> Deploy New Proxy</h5>
+            </div>
+            <div class="card-body">
+                <form id="deployForm">
+                    <!-- AWS Credentials -->
+                    <div class="mb-3">
+                        <label class="form-label">AWS Credentials</label>
+                        <select class="form-select" id="credentialSelect" required>
+                            <option value="">Select or add credentials...</option>
+                            {% for cred in credentials %}
+                            <option value="{{ cred.id }}">{{ cred.name }} ({{ cred.region }})</option>
+                            {% endfor %}
+                            <option value="new">➕ Add New Credentials</option>
+                        </select>
+                    </div>
+
+                    <!-- Region -->
+                    <div class="mb-3">
+                        <label class="form-label">Region</label>
+                        <select class="form-select" id="region" required>
+                            <option value="us-east-1">🌍 us-east-1 (N. Virginia - East Coast)</option>
+                            <option value="us-west-1">🌴 us-west-1 (N. California - Bay Area)</option>
+                            <option value="us-west-2">🌲 us-west-2 (Oregon - Pacific NW)</option>
+                        </select>
+                    </div>
+
+                    <!-- SOCKS Username -->
+                    <div class="mb-3">
+                        <label class="form-label">SOCKS5 Username</label>
+                        <input type="text" class="form-control" id="socksUsername" value="proxyuser" required>
+                    </div>
+
+                    <!-- SOCKS Password -->
+                    <div class="mb-3">
+                        <label class="form-label">SOCKS5 Password</label>
+                        <input type="password" class="form-control" id="socksPassword" required>
+                        <small class="text-muted">Use a strong password (12+ characters)</small>
+                    </div>
+
+                    <!-- Instance Type -->
+                    <div class="mb-3">
+                        <label class="form-label">Instance Type</label>
+                        <select class="form-select" id="instanceType">
+                            <option value="t3.micro">t3.micro (~$7-10/month)</option>
+                            <option value="t3.small">t3.small (~$15-20/month)</option>
+                            <option value="t3.medium">t3.medium (~$30-40/month)</option>
+                        </select>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary w-100" id="deployBtn">
+                        <i class="bi bi-rocket-takeoff"></i> Deploy Proxy
+                    </button>
+                </form>
+
+                <!-- Progress -->
+                <div id="progressSection" class="mt-3" style="display: none;">
+                    <div class="progress">
+                        <div class="progress-bar progress-bar-striped progress-bar-animated" 
+                             id="progressBar" role="progressbar" style="width: 0%"></div>
+                    </div>
+                    <small id="progressText" class="text-muted mt-2 d-block"></small>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Active Deployments -->
+    <div class="col-lg-6 mb-4">
+        <div class="card shadow">
+            <div class="card-header bg-success text-white">
+                <h5 class="mb-0"><i class="bi bi-server"></i> Active Deployments</h5>
+            </div>
+            <div class="card-body">
+                <div id="deploymentsList">
+                    {% if deployments %}
+                        {% for deployment in deployments %}
+                        <div class="deployment-card mb-3 p-3 border rounded {% if deployment.status == 'completed' %}border-success{% elif deployment.status == 'failed' %}border-danger{% else %}border-warning{% endif %}">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <h6 class="mb-1">
+                                        <span class="badge bg-{{ 'success' if deployment.status == 'completed' else 'warning' if deployment.status in ['pending', 'deploying'] else 'danger' }}">
+                                            {{ deployment.status }}
+                                        </span>
+                                    </h6>
+                                    <small class="text-muted">Region: {{ deployment.region }}</small><br>
+                                    {% if deployment.proxy_ip %}
+                                    <small><strong>IP:</strong> {{ deployment.proxy_ip }}</small>
+                                    {% endif %}
+                                </div>
+                                <div>
+                                    {% if deployment.status == 'completed' %}
+                                    <button class="btn btn-sm btn-info" onclick="showConnectionInfo({{ deployment.id }})">
+                                        <i class="bi bi-info-circle"></i>
+                                    </button>
+                                    <button class="btn btn-sm btn-danger" onclick="destroyDeployment({{ deployment.id }})">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    {% else %}
+                        <p class="text-muted text-center">No deployments yet</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Connection Info Modal -->
+<div class="modal fade" id="connectionModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Connection Information</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="connectionInfo">
+                <!-- Filled by JavaScript -->
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Initialize Socket.IO
+const socket = io();
+
+socket.on('connect', () => {
+    console.log('Connected to server');
+});
+
+socket.on('deployment_progress', (data) => {
+    console.log('Progress:', data);
+    updateProgress(data.progress, data.message);
+});
+
+// Handle form submission
+document.getElementById('deployForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const credentialId = document.getElementById('credentialSelect').value;
+    if (credentialId === 'new') {
+        window.location.href = '/credentials';
+        return;
+    }
+    
+    const data = {
+        credential_id: credentialId,
+        region: document.getElementById('region').value,
+        socks_username: document.getElementById('socksUsername').value,
+        socks_password: document.getElementById('socksPassword').value,
+        instance_type: document.getElementById('instanceType').value
+    };
+    
+    document.getElementById('deployBtn').disabled = true;
+    document.getElementById('progressSection').style.display = 'block';
+    
+    try {
+        const response = await fetch('/api/deploy', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(data)
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            socket.emit('subscribe_deployment', {deployment_id: result.deployment_id});
+            updateProgress(10, 'Deployment started...');
+        }
+    } catch (error) {
+        alert('Deployment failed: ' + error.message);
+        document.getElementById('deployBtn').disabled = false;
+    }
+});
+
+function updateProgress(percent, message) {
+    document.getElementById('progressBar').style.width = percent + '%';
+    document.getElementById('progressText').innerText = message;
+    
+    if (percent >= 100) {
+        setTimeout(() => location.reload(), 2000);
+    }
+}
+
+async function showConnectionInfo(deploymentId) {
+    const response = await fetch(`/api/deployments/${deploymentId}`);
+    const deployment = await response.json();
+    
+    const info = `
+        <p><strong>Proxy IP:</strong> ${deployment.proxy_ip}</p>
+        <p><strong>Port:</strong> 1080</p>
+        <p><strong>Protocol:</strong> SOCKS5</p>
+        <p><strong>Region:</strong> ${deployment.region}</p>
+        <hr>
+        <p class="small text-muted">Configure your browser or app with these details</p>
+    `;
+    
+    document.getElementById('connectionInfo').innerHTML = info;
+    new bootstrap.Modal(document.getElementById('connectionModal')).show();
+}
+
+async function destroyDeployment(deploymentId) {
+    if (!confirm('Are you sure? This will destroy the proxy infrastructure.')) return;
+    
+    const response = await fetch(`/api/deployments/${deploymentId}/destroy`, {
+        method: 'POST'
+    });
+    
+    if (response.ok) {
+        alert('Destruction started. Refresh page in a moment.');
+        setTimeout(() => location.reload(), 3000);
+    }
+}
+</script>
+{% endblock %}
