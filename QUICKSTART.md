@@ -8,10 +8,11 @@
 
 ## What You'll Be Asked
 
-1. **SOCKS Username**: Choose a username (default: proxyuser)
-2. **SOCKS Password**: Create a secure password
-3. **IP Restriction**: Whether to restrict SSH to your current IP (recommended: yes)
-4. **Confirm Deployment**: Type 'yes' to proceed
+1. **AWS Region**: Choose us-east-1 (East Coast), us-west-1 (California), or us-west-2 (Oregon)
+2. **SOCKS Username**: Choose a username (default: proxyuser)
+3. **SOCKS Password**: Create a secure password
+4. **IP Restriction**: Whether to restrict SSH to your current IP (recommended: yes)
+5. **Confirm Deployment**: Type 'yes' to proceed
 
 ## After Deployment
 

@@ -144,7 +144,8 @@ Monthly Cost: ~$7-10
 TECHNICAL SPECIFICATIONS:
 ═══════════════════════════════════════════════════════════════════════
 
-Region:         us-east-1 (N. Virginia, closest to NYC/Buffalo)
+Region:         us-east-1 (default) | us-west-1 (California) | us-west-2 (Oregon)
+Selection:      Interactive prompt during deployment
 Instance:       t3.micro (1 vCPU, 1GB RAM)
 OS:             Ubuntu 22.04 LTS
 Proxy:          Dante SOCKS Server

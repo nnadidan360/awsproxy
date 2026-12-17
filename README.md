@@ -43,6 +43,8 @@ The deployment supports multiple AWS regions. During deployment, you'll be promp
 
 The deployment script will interactively prompt you to choose your preferred region.
 
+📖 **For detailed region information, see [REGIONS.md](REGIONS.md)**
+
 ## 🏗️ What Gets Deployed
 
 The deployment creates the following AWS resources in your selected region (us-east-1, us-west-1, or us-west-2):

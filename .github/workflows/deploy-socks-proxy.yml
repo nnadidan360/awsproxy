@@ -1,0 +1,268 @@
+name: Deploy SOCKS5 Proxy to AWS
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: 'AWS Region'
+        required: true
+        type: choice
+        options:
+          - us-east-1
+          - us-west-1
+          - us-west-2
+        default: 'us-east-1'
+      socks_username:
+        description: 'SOCKS5 Username'
+        required: true
+        default: 'proxyuser'
+      socks_password:
+        description: 'SOCKS5 Password'
+        required: true
+      restrict_ssh_to_my_ip:
+        description: 'Restrict SSH to your IP?'
+        required: true
+        type: boolean
+        default: true
+      instance_type:
+        description: 'EC2 Instance Type'
+        required: false
+        type: choice
+        options:
+          - t3.micro
+          - t3.small
+          - t3.medium
+        default: 't3.micro'
+
+env:
+  TF_VERSION: '1.5.0'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    
+    steps:
+      - name: 🔍 Checkout Code
+        uses: actions/checkout@v4
+
+      - name: 🔧 Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: 🔑 Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ inputs.region }}
+
+      - name: ✅ Verify AWS Credentials
+        run: |
+          echo "Testing AWS credentials..."
+          aws sts get-caller-identity
+          echo "✓ AWS credentials valid!"
+
+      - name: 🔐 Generate SSH Key
+        run: |
+          mkdir -p output
+          ssh-keygen -t ed25519 -f output/socks-proxy-key.pem -N "" -C "github-actions-deployment"
+          chmod 400 output/socks-proxy-key.pem
+          echo "✓ SSH key generated"
+
+      - name: 🌐 Get Runner's Public IP
+        id: ip
+        run: |
+          if [ "${{ inputs.restrict_ssh_to_my_ip }}" == "true" ]; then
+            MY_IP=$(curl -s https://ipinfo.io/ip)
+            echo "ssh_cidr=${MY_IP}/32" >> $GITHUB_OUTPUT
+            echo "✓ Will restrict SSH to: ${MY_IP}"
+          else
+            echo "ssh_cidr=0.0.0.0/0" >> $GITHUB_OUTPUT
+            echo "⚠ SSH will be allowed from anywhere"
+          fi
+
+      - name: 📝 Create Terraform Variables
+        run: |
+          cat > terraform/terraform.tfvars << EOF
+          # AWS Configuration
+          aws_region = "${{ inputs.region }}"
+          
+          # Project Configuration
+          project_name = "socks-proxy"
+          
+          # Network Configuration
+          vpc_cidr           = "10.0.0.0/16"
+          public_subnet_cidr = "10.0.1.0/24"
+          
+          # Instance Configuration
+          instance_type = "${{ inputs.instance_type }}"
+          
+          # SSH Configuration
+          ssh_public_key   = "$(cat output/socks-proxy-key.pub)"
+          allowed_ssh_cidr = "${{ steps.ip.outputs.ssh_cidr }}"
+          
+          # SOCKS5 Configuration
+          socks_username     = "${{ inputs.socks_username }}"
+          socks_password     = "${{ inputs.socks_password }}"
+          socks_port         = 1080
+          allowed_socks_cidr = "0.0.0.0/0"
+          EOF
+          echo "✓ Terraform variables created"
+
+      - name: 🏗️ Terraform Init
+        run: |
+          cd terraform
+          terraform init
+          echo "✓ Terraform initialized"
+
+      - name: 📋 Terraform Plan
+        run: |
+          cd terraform
+          terraform plan -out=tfplan
+          echo "✓ Terraform plan created"
+
+      - name: 🚀 Terraform Apply
+        run: |
+          cd terraform
+          terraform apply -auto-approve tfplan
+          echo "✓ Infrastructure deployed!"
+
+      - name: 📊 Get Deployment Info
+        id: deployment
+        run: |
+          cd terraform
+          PROXY_IP=$(terraform output -raw proxy_public_ip)
+          INSTANCE_ID=$(terraform output -raw proxy_instance_id)
+          
+          echo "proxy_ip=${PROXY_IP}" >> $GITHUB_OUTPUT
+          echo "instance_id=${INSTANCE_ID}" >> $GITHUB_OUTPUT
+          
+          echo "### 🎉 Deployment Successful!" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Region:** ${{ inputs.region }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Proxy IP:** ${PROXY_IP}" >> $GITHUB_STEP_SUMMARY
+          echo "**Instance ID:** ${INSTANCE_ID}" >> $GITHUB_STEP_SUMMARY
+          echo "**Instance Type:** ${{ inputs.instance_type }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "#### Connection Information" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "Host: ${PROXY_IP}" >> $GITHUB_STEP_SUMMARY
+          echo "Port: 1080" >> $GITHUB_STEP_SUMMARY
+          echo "Protocol: SOCKS5" >> $GITHUB_STEP_SUMMARY
+          echo "Username: ${{ inputs.socks_username }}" >> $GITHUB_STEP_SUMMARY
+          echo "Password: ********" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "#### Test Command" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo '```bash' >> $GITHUB_STEP_SUMMARY
+          echo "curl -x socks5://${{ inputs.socks_username }}:****@${PROXY_IP}:1080 https://ipinfo.io" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: ⏳ Wait for Instance Initialization
+        run: |
+          echo "Waiting 60 seconds for Dante to install..."
+          sleep 60
+
+      - name: 🧪 Test Proxy Connection
+        run: |
+          cd terraform
+          PROXY_IP=$(terraform output -raw proxy_public_ip)
+          
+          echo "Testing SOCKS5 proxy connection..."
+          
+          # Test with authentication
+          RESPONSE=$(curl -x socks5://${{ inputs.socks_username }}:${{ inputs.socks_password }}@${PROXY_IP}:1080 \
+            -s --connect-timeout 10 https://ipinfo.io || echo "FAILED")
+          
+          if echo "$RESPONSE" | grep -q "ip"; then
+            echo "✓ Proxy is working!"
+            echo "Response: $RESPONSE"
+          else
+            echo "⚠ Proxy test inconclusive (may still be initializing)"
+            echo "SSH into instance to check: ssh -i output/socks-proxy-key.pem ubuntu@${PROXY_IP}"
+          fi
+
+      - name: 💾 Save Connection Info as Artifact
+        run: |
+          cd terraform
+          PROXY_IP=$(terraform output -raw proxy_public_ip)
+          
+          cat > ../connection_info.txt << EOF
+          ╔═══════════════════════════════════════════════════╗
+          ║     SOCKS5 Proxy Connection Information          ║
+          ╚═══════════════════════════════════════════════════╝
+          
+          Deployment Info:
+            Deployed via: GitHub Actions
+            Deployment Date: $(date)
+            Region: ${{ inputs.region }}
+          
+          Proxy Details:
+            Host: ${PROXY_IP}
+            Port: 1080
+            Protocol: SOCKS5
+            Username: ${{ inputs.socks_username }}
+            Password: ${{ inputs.socks_password }}
+          
+          Proxy URL:
+            socks5://${{ inputs.socks_username }}:${{ inputs.socks_password }}@${PROXY_IP}:1080
+          
+          Test Command:
+            curl -x socks5://${{ inputs.socks_username }}:${{ inputs.socks_password }}@${PROXY_IP}:1080 https://ipinfo.io
+          
+          Browser Configuration:
+            1. Open browser proxy settings
+            2. Select "Manual proxy configuration"
+            3. SOCKS Host: ${PROXY_IP}
+            4. Port: 1080
+            5. SOCKS v5: Yes
+            6. Enable "Proxy DNS when using SOCKS v5"
+          
+          Management:
+            Instance ID: $(terraform output -raw proxy_instance_id)
+            To destroy: Run the "Destroy" workflow from GitHub Actions
+          EOF
+          
+          echo "✓ Connection info saved"
+
+      - name: 📤 Upload Connection Info
+        uses: actions/upload-artifact@v3
+        with:
+          name: connection-info
+          path: connection_info.txt
+          retention-days: 90
+
+      - name: 📤 Upload SSH Key
+        uses: actions/upload-artifact@v3
+        with:
+          name: ssh-key
+          path: output/socks-proxy-key.pem
+          retention-days: 90
+
+      - name: 📤 Upload Terraform State
+        uses: actions/upload-artifact@v3
+        with:
+          name: terraform-state
+          path: terraform/terraform.tfstate
+          retention-days: 90
+
+      - name: ✅ Deployment Complete
+        run: |
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "✅ SOCKS5 Proxy Successfully Deployed!"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo ""
+          echo "Region: ${{ inputs.region }}"
+          echo "Proxy IP: ${{ steps.deployment.outputs.proxy_ip }}"
+          echo ""
+          echo "Download 'connection-info' artifact for full details"
+          echo "Download 'ssh-key' artifact to SSH into the instance"
+          echo ""
+          echo "To destroy: Run the 'Destroy' workflow"

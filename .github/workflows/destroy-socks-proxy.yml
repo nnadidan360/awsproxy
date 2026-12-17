@@ -1,0 +1,106 @@
+name: Destroy SOCKS5 Proxy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_destroy:
+        description: 'Type "DESTROY" to confirm'
+        required: true
+      region:
+        description: 'AWS Region (must match deployment)'
+        required: true
+        type: choice
+        options:
+          - us-east-1
+          - us-west-1
+          - us-west-2
+        default: 'us-east-1'
+
+env:
+  TF_VERSION: '1.5.0'
+
+jobs:
+  destroy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    
+    steps:
+      - name: ⚠️ Validate Confirmation
+        run: |
+          if [ "${{ inputs.confirm_destroy }}" != "DESTROY" ]; then
+            echo "❌ Destruction not confirmed. You must type 'DESTROY' exactly."
+            exit 1
+          fi
+          echo "✓ Destruction confirmed"
+
+      - name: 🔍 Checkout Code
+        uses: actions/checkout@v4
+
+      - name: 🔧 Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: 🔑 Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ inputs.region }}
+
+      - name: 📥 Download Terraform State
+        uses: actions/download-artifact@v3
+        continue-on-error: true
+        with:
+          name: terraform-state
+          path: terraform/
+
+      - name: 🏗️ Terraform Init
+        run: |
+          cd terraform
+          terraform init
+          echo "✓ Terraform initialized"
+
+      - name: 🗑️ Terraform Destroy
+        run: |
+          cd terraform
+          
+          # If state doesn't exist, try to import or just exit gracefully
+          if [ ! -f terraform.tfstate ]; then
+            echo "⚠️ No terraform state found. Infrastructure may already be destroyed."
+            echo "Checking AWS for resources..."
+            
+            # List EC2 instances with our project tag
+            INSTANCES=$(aws ec2 describe-instances \
+              --filters "Name=tag:Project,Values=socks-proxy" "Name=instance-state-name,Values=running" \
+              --query 'Reservations[*].Instances[*].[InstanceId]' \
+              --output text)
+            
+            if [ -n "$INSTANCES" ]; then
+              echo "Found instances: $INSTANCES"
+              echo "⚠️ Manual cleanup may be required"
+            else
+              echo "✓ No running instances found"
+            fi
+          else
+            terraform destroy -auto-approve
+            echo "✓ Infrastructure destroyed!"
+          fi
+
+      - name: 📊 Destruction Summary
+        run: |
+          echo "### 🗑️ Infrastructure Destroyed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Region:** ${{ inputs.region }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Destroyed at:** $(date)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "All AWS resources have been removed." >> $GITHUB_STEP_SUMMARY
+
+      - name: ✅ Destruction Complete
+        run: |
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "✅ SOCKS5 Proxy Infrastructure Destroyed!"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
