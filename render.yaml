@@ -1,0 +1,55 @@
+services:
+  # Web Service (Flask App)
+  - type: web
+    name: socks-proxy-deployer
+    env: docker
+    region: oregon
+    plan: free
+    dockerfilePath: ./render-webapp/Dockerfile
+    dockerContext: ./render-webapp
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.0
+      - key: REDIS_URL
+        fromService:
+          name: socks-redis
+          type: redis
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: FLASK_ENV
+        value: production
+      - key: DATABASE_URL
+        value: sqlite:///deployments.db
+    healthCheckPath: /health
+    autoDeploy: true
+
+  # Celery Worker
+  - type: worker
+    name: socks-celery-worker
+    env: docker
+    region: oregon
+    plan: free
+    dockerfilePath: ./render-webapp/Dockerfile
+    dockerContext: ./render-webapp
+    dockerCommand: celery -A tasks worker --loglevel=info --concurrency=1
+    envVars:
+      - key: REDIS_URL
+        fromService:
+          name: socks-redis
+          type: redis
+          property: connectionString
+      - key: SECRET_KEY
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+    autoDeploy: true
+
+# Redis for Celery
+databases:
+  - name: socks-redis
+    region: oregon
+    plan: free
+    ipAllowList: []
